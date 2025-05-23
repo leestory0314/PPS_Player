@@ -13,8 +13,6 @@ __pycache__/
 *.py[cod]
 *.pyc
 *$py.class
-__pycache__/
-*.pyc
 
 
 # VSCode
