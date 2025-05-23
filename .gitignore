@@ -11,6 +11,7 @@ dist/
 # Python 캐시/컴파일
 __pycache__/
 *.py[cod]
+*.pyc
 *$py.class
 
 # VSCode
