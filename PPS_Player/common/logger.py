@@ -1,12 +1,12 @@
 # ---------------------------------------
 # Module: logger.py
 # 위치: PPS_Player/common/
-# 목적: player와 agent 로그를 분리하여 기록하는 공통 로거
+# 목적: player / agent 용 로거 분리 및 로그 경로 일관화
 # ---------------------------------------
 # Version History
-# v0.3.0 - 2025.05.22 - 로그 모드(agent/player) 분리 저장 경로 지원
-# v0.2.0 - 2025.05.22 - 중복 방지, 월별 디렉토리 구조
-# v0.1.0 - 2025.05.15 - 기본 logger 구현
+# v0.3.0 - 2025.05.24 - scraper_logger, player_logger 명시 분리 및 구조 통합
+# v0.2.0 - 2025.05.24 - 로거 유형 분리 및 로그 디렉토리 자동 생성
+# v0.1.0 - 2025.05.22 - 기본 로거 구성
 # ---------------------------------------
 
 import logging
@@ -14,35 +14,34 @@ import os
 from datetime import datetime
 
 
-def setup_logger(name="PPS_Player", mode="player") -> logging.Logger:
+BASE_LOG_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'logs'))
+
+os.makedirs(BASE_LOG_DIR, exist_ok=True)
+
+
+def setup_logger(name: str = "default", log_dir: str = None, level=logging.INFO) -> logging.Logger:
     """
-    모듈에 따라 logs/agent/, logs/pps_player/ 디렉토리에 로그를 기록하는 로거
-    :param name: 로거 이름 (ex. "PPS_Player")
-    :param mode: 'agent' | 'player'
+    지정된 이름과 로그 디렉토리로 logger 객체 생성
     """
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    log_folder = os.path.abspath(log_dir or BASE_LOG_DIR)
+    os.makedirs(log_folder, exist_ok=True)
+    log_path = os.path.join(log_folder, f"{date_str}.log")
+
     logger = logging.getLogger(name)
-    if logger.handlers:
-        return logger  # ✅ 중복 핸들러 방지
+    logger.setLevel(level)
 
-    # 모드에 따른 로그 디렉토리 설정
-    subdir = "agent" if mode == "agent" else "pps_player"
-    today = datetime.now().strftime("%Y-%m-%d")
-    month_folder = today[:7]  # YYYY-MM
-
-    base_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    log_dir = os.path.join(base_path, "logs", subdir, month_folder)
-    os.makedirs(log_dir, exist_ok=True)
-
-    # 로그 파일 경로
-    log_file = os.path.join(log_dir, f"{today}.log")
-    file_handler = logging.FileHandler(log_file, encoding="utf-8")
-
-    # 포맷터 설정
-    formatter = logging.Formatter("[%(asctime)s] %(levelname)s - %(message)s")
-    file_handler.setFormatter(formatter)
-
-    logger.setLevel(logging.DEBUG)
-    logger.addHandler(file_handler)
-    logger.propagate = False
+    if not logger.handlers:
+        file_handler = logging.FileHandler(log_path, encoding="utf-8")
+        formatter = logging.Formatter("[%(asctime)s] %(levelname)s - %(message)s")
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
 
     return logger
+
+
+# ✅ Player 용 로거
+player_logger = setup_logger(name="player", log_dir=os.path.join(BASE_LOG_DIR, "player"))
+
+# ✅ Scraper Agent 용 로거
+scraper_logger = setup_logger(name="scraper", log_dir=os.path.join(BASE_LOG_DIR, "scraper"))
