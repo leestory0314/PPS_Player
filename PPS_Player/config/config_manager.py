@@ -1,49 +1,46 @@
 # ---------------------------------------
 # Module: config_manager.py
 # 위치: PPS_Player/config/
-# 목적: config.json 로드 및 경로 관리
+# 목적: config.json 설정 읽기/수정/저장 기능 제공
 # ---------------------------------------
 # Version History
-# v0.3.0 - 2025.05.22 - 로깅 연동, 파일 존재 검증 및 오류 로그 처리
-# v0.2.0 - 2025.04.26 - PyInstaller 대응을 위한 base_path 처리 추가
-# v0.1.0 - 2025.04.25 - 기본 config 로딩 클래스 생성
+# v0.2.0 - 2025.05.26 - settings 기반 config 접근 통일
+# v0.1.0 - 2025.05.24 - 설정 객체 기반 구조 구현
 # ---------------------------------------
 
 import json
-import os
-
+from PPS_Player.config.settings import CONFIG_PATH, load_settings
 from PPS_Player.common.logger import setup_logger
 
-logger = setup_logger()
+logger = setup_logger("config")
 
 
 class ConfigManager:
     """
-    config.json 파일 로더
+    config.json을 불러오고, key 수정 및 저장을 수행하는 설정 관리자
     """
-    def __init__(self, path=None):
-        self.config_path = path or self.get_default_config_path()
 
-    def get_default_config_path(self):
-        """
-        PyInstaller 대응을 포함한 기본 경로 추출
-        """
-        base_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-        return os.path.join(base_path, 'config.json')
+    def __init__(self):
+        self.path = CONFIG_PATH
+        self.config = load_settings()
 
-    def load_config(self):
+    def get(self, key: str, default=None):
         """
-        config.json 파일을 로드하여 dict로 반환
+        설정 값 조회
         """
-        if not os.path.exists(self.config_path):
-            logger.error(f"설정 파일 없음: {self.config_path}")
-            raise FileNotFoundError(f"설정 파일을 찾을 수 없습니다: {self.config_path}")
+        return self.config.get(key, default)
 
-        try:
-            with open(self.config_path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-                logger.info(f"✅ config 로드 성공: {self.config_path}")
-                return config
-        except Exception as e:
-            logger.exception("❌ config 로드 중 오류 발생")
-            raise
+    def set(self, key: str, value):
+        """
+        설정 값 수정
+        """
+        self.config[key] = value
+        logger.debug(f"🔧 설정 변경: {key} = {value}")
+
+    def save(self):
+        """
+        config.json 파일로 저장
+        """
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(self.config, f, indent=2, ensure_ascii=False)
+        logger.info("✅ config.json 저장 완료")

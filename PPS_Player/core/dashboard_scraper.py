@@ -1,144 +1,146 @@
 # ---------------------------------------
 # Module: dashboard_scraper.py
 # 위치: PPS_Player/core/
-# 목적: Ajax JSON 기반 상태 추출 후 DB 저장
+# 목적: Ajax JSON 대시보드 파싱 → 상태 수집 및 DB 저장
 # ---------------------------------------
 # Version History
-# v0.7.0 - 2025.05.26 - start_time/end_time ISO 포맷 변환 저장 적용
-# v0.6.0 - 2025.05.26 - HTML 파싱 제거 → JSON 기반 파싱 구조 전환
-# v0.5.0 - 2025.05.25 - HTML 구조 대응 파서 개선
+# v0.5.0 - 2025.05.26 - 마킹 기반 이동감지 및 상태 필터링 추가
+# v0.4.0 - 2025.05.25 - JSON 기반 Ajax 응답 파싱 전환
+# v0.3.0 - 2025.05.24 - HTML 파싱 로직 개선 및 유효성 검사 추가
+# v0.2.0 - 2025.05.22 - 로그인 후 Ajax HTML 수신 구조 구현
+# v0.1.0 - 2025.05.20 - 최초 상태 수집 구성
 # ---------------------------------------
 
 import requests
 from bs4 import BeautifulSoup
-from datetime import datetime
-import time
-
-from PPS_Player.config.config_manager import ConfigManager
-from PPS_Player.core.database import insert_status
+from datetime import datetime, timedelta
+from PPS_Player.config.settings import load_settings
 from PPS_Player.common.logger import scraper_logger as logger
-from PPS_Player.core.constants import STATUS_DB_PATH
+from PPS_Player.core.database import (
+    insert_status,
+    get_marking_by_user,
+    insert_marking,
+    create_multi_user_marking_table
+)
 
 
 class DashboardScraper:
-    def __init__(self, config: dict):
-        """
-        scraper 초기화 및 session 구성
-        """
-        self.config = config
+    def __init__(self):
+        self.config = load_settings()
         self.session = requests.Session()
-        self.base_url = config.get("url", "https://taggugo.kr/dashboard/").rstrip("/")
-        logger.debug(f"📂 Scraper 대상 DB 경로: {STATUS_DB_PATH}")
+        self.store_id = self.config.get("store_id")
+        self.store_pw = self.config.get("store_pw")
+        self.login_url = self.config.get("url") + "login"
+        self.status_url = self.config.get("url") + "status/ajax"
+        create_multi_user_marking_table()
 
-    def login(self) -> bool:
-        """
-        웹 대시보드 로그인 수행
-        """
+    def login(self):
+        resp = self.session.post(self.login_url, data={
+            "store_id": self.store_id,
+            "store_pw": self.store_pw
+        })
+        return resp.status_code == 200
+
+    def fetch_ajax_data(self):
         try:
-            store_id = self.config["store_id"]
-            store_pw = self.config["store_pw"]
-            store_z_idx = self.config["store_z_idx"]
-
-            zone_url = f"{self.base_url}/proc/store_zone_options.php"
-            zone_res = self.session.get(zone_url, params={"store_id": store_id}, timeout=10)
-            zone_res.raise_for_status()
-
-            login_url = f"{self.base_url}/proc/proc_store_login.php"
-            payload = {
-                "store_id": store_id,
-                "store_zone": store_z_idx,
-                "store_pw": store_pw,
-                "store_id_chk": "1"
-            }
-            login_res = self.session.post(login_url, data=payload, timeout=10)
-            login_res.raise_for_status()
-
-            logger.info("✅ 로그인 성공")
-            return True
-
+            resp = self.session.get(self.status_url)
+            json_data = resp.json()
+            html = json_data.get("return_html", "")
+            logger.info("📥 상태 HTML 수신됨 (JSON 내부 return_html)")
+            return html
         except Exception as e:
-            logger.warning(f"❌ 로그인 처리 중 오류 발생: {e}")
-            return False
+            logger.error(f"❌ Ajax 응답 파싱 실패: {e}")
+            return ""
+
+    def parse_table_status(self, html):
+        soup = BeautifulSoup(html, "html.parser")
+        rows = soup.select("tbody tr")
+        parsed = []
+
+        for row in rows:
+            cols = row.find_all("td")
+            if len(cols) < 6:
+                logger.warning("⚠️ 필수 요소 누락: 파싱 스킵")
+                continue
+
+            table_name = cols[0].get_text(strip=True)
+            user_name = cols[1].get_text(strip=True)
+            start_time = cols[2].get_text(strip=True)
+            end_time = cols[3].get_text(strip=True)
+            remaining_str = cols[4].get_text(strip=True).replace("분", "")
+            status = cols[5].get_text(strip=True)
+
+            try:
+                remaining_time = int(remaining_str)
+            except:
+                logger.warning(f"⚠️ 잔여 시간 변환 실패: {remaining_str}")
+                continue
+
+            parsed.append({
+                "table_name": table_name,
+                "user_name": user_name,
+                "start_time": start_time,
+                "end_time": end_time,
+                "remaining_time": remaining_time,
+                "status": status
+            })
+
+        return parsed
+
+    def detect_and_mark_duplicates(self, table_data):
+        """
+        최초 수집 시 동일 사용자 다중 테이블 감지 → 마킹 저장
+        """
+        user_map = {}
+        for data in table_data:
+            uname = data["user_name"]
+            user_map.setdefault(uname, []).append(data["table_name"])
+
+        for uname, tables in user_map.items():
+            if len(tables) > 1:
+                existing = get_marking_by_user(uname)
+                if not existing:
+                    insert_marking(uname, tables)
+                    logger.info(f"⚠️ 중복 마킹: {uname}, 테이블: {tables}")
 
     def fetch_and_store_status(self):
-        """
-        Ajax JSON 응답으로 상태 HTML을 수신하고 필요한 정보 추출 후 DB 저장
-        """
         if not self.login():
+            logger.error("❌ 로그인 실패")
             return
 
-        ajax_url = f"{self.base_url}/proc/ajax_use_state_audio.php"
-        try:
-            res = self.session.post(ajax_url, data={
-                "store_idx": self.config["store_idx"],
-                "store_z_idx": self.config["store_z_idx"]
-            }, timeout=10)
-            res.raise_for_status()
+        logger.info("✅ 로그인 성공")
+        html = self.fetch_ajax_data()
+        parsed_data = self.parse_table_status(html)
 
-            data = res.json()
-            logger.debug(f"📦 JSON 응답 수신: keys={list(data.keys())}, count={data.get('count')}")
-
-            if "return_html" not in data or not data["return_html"].strip():
-                logger.warning("⚠️ return_html 필드 없음 또는 빈 문자열")
-                return
-
-            html = data["return_html"]
-            logger.info("📥 상태 HTML 수신됨 (JSON 내부 return_html)")
-
-        except Exception as e:
-            logger.error(f"❌ Ajax JSON 요청 실패: {e}")
+        if not parsed_data:
+            logger.warning("📭 수신된 테이블 데이터 없음")
             return
 
-        soup = BeautifulSoup(html, "html.parser")
-        containers = soup.select("div.tr-fx-nw.tr-fxstr.tr-fx-c")
+        self.detect_and_mark_duplicates(parsed_data)
 
-        saved = 0
-        for box in containers:
+        now = datetime.now()
+        saved_count = 0
+        for row in parsed_data:
+            # end_time + grace 2분까지 허용
             try:
-                table_name_tag = box.select_one("div.f-40.bold")
-                remain_time_tag = box.select_one("div.f-60.f-c1.strong")
-                user_info_spans = box.select("div.bw-lg-6 span")
+                etime = datetime.strptime(row["end_time"], "%H:%M")
+                etime = etime.replace(year=now.year, month=now.month, day=now.day)
+            except:
+                continue
 
-                if not (table_name_tag and remain_time_tag and len(user_info_spans) >= 6):
-                    logger.warning("⚠️ 필수 요소 누락: 파싱 스킵")
-                    continue
+            grace_time = etime + timedelta(minutes=2)
+            if now > grace_time:
+                continue
 
-                table_name = table_name_tag.text.strip()
-                user_name = user_info_spans[1].text.strip()
-                start_raw = user_info_spans[3].text.strip()  # e.g. "05.26 00:41"
-                end_raw = user_info_spans[5].text.strip()
-                remain_text = remain_time_tag.text.strip()
+            insert_status(
+                store_id=self.config.get("store_id"),
+                table_name=row["table_name"],
+                user_name=row["user_name"],
+                start_time=row["start_time"],
+                end_time=row["end_time"],
+                remaining_time=row["remaining_time"],
+                status=row["status"]
+            )
+            saved_count += 1
 
-                # 날짜 변환 → ISO 포맷
-                now_year = datetime.now().year
-                start_time = datetime.strptime(f"{now_year}.{start_raw}", "%Y.%m.%d %H:%M").isoformat()
-                end_time = datetime.strptime(f"{now_year}.{end_raw}", "%Y.%m.%d %H:%M").isoformat()
-
-                remaining_min = int(''.join(filter(str.isdigit, remain_text)))
-
-                insert_status(
-                    store_id=self.config["store_id"],
-                    table_name=table_name,
-                    user_name=user_name,
-                    start_time=start_time,
-                    end_time=end_time,
-                    remaining_time=remaining_min,
-                    status="playing"
-                )
-                saved += 1
-
-            except Exception as e:
-                logger.warning(f"⚠️ 상태 파싱 실패: {e}")
-
-        logger.info(f"✅ {saved}개의 상태 데이터 저장됨")
-
-
-if __name__ == "__main__":
-    config = ConfigManager().load_config()
-    scraper = DashboardScraper(config)
-
-    while True:
-        now = datetime.now().strftime("%H:%M:%S")
-        logger.info(f"📡 상태 수집 시도: {now}")
-        scraper.fetch_and_store_status()
-        time.sleep(config.get("polling_interval", 5))
+        logger.info(f"✅ {saved_count}개의 상태 데이터 저장됨")
