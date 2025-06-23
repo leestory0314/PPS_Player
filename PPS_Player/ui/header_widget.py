@@ -1,62 +1,38 @@
-# Version: v1.3.3 - height, font 사이즈 config 적용 보장
+# header_widget.py
+# Version History
+# v0.5.2 - 2025-06-11: 버튼 동작 수정 및 config 색상 반영
+# v0.5.1 - 2025-06-10: 버튼 추가 및 위치 조정
+# v0.5.0 - 2025-06-09: 기본 헤더 UI 구성
 
-from PyQt6.QtWidgets import QWidget, QLabel, QHBoxLayout
+from PyQt6.QtWidgets import QWidget, QHBoxLayout, QLabel, QPushButton
 from PyQt6.QtGui import QPixmap, QFont
-from PyQt6.QtCore import QTimer, Qt
-from datetime import datetime
-import os
-
+from PyQt6.QtCore import Qt
+from PPS_Player.config.settings import CONFIG
 
 class HeaderWidget(QWidget):
-    def __init__(self, config: dict, parent=None):
-        super().__init__(parent)
-        self.config = config
-        self._init_ui()
-        self._init_timer()
+    def __init__(self):
+        super().__init__()
+        self.config = CONFIG
+        self.setFixedHeight(self.config.get("header_height", 30))
+        self.setStyleSheet(f"background-color: {self.config.get('header_bg_color', '#111')};")
 
-    def _init_ui(self):
-        height = self.config.get("header_height", 40)
-        bg_color = self.config.get("header_bg_color", "#111111")
-        text_color = self.config.get("header_text_color", "#ffffff")
-        font_family = self.config.get("header_font", "Noto Sans KR")
-        font_size = self.config.get("header_font_size", 14)
-
-        self.setFixedHeight(height)  # 명확히 고정
-        self.setStyleSheet(f"background-color: {bg_color};")
-
-        layout = QHBoxLayout()
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 10, 0)
-        layout.setSpacing(20)
+        layout.setSpacing(10)
 
         logo_path = self.config.get("header_logo_path", "")
-        logo_label = QLabel()
-        if logo_path and os.path.exists(logo_path):
-            pixmap = QPixmap(logo_path)
-            logo_label.setPixmap(pixmap.scaledToHeight(height - 8, Qt.TransformationMode.SmoothTransformation))
-        logo_label.setStyleSheet(f"background-color: {bg_color};")
-        layout.addWidget(logo_label)
+        if logo_path:
+            logo = QLabel()
+            logo_pixmap = QPixmap(logo_path)
+            logo.setPixmap(logo_pixmap.scaledToHeight(self.config.get("header_height", 30) - 4))
+            layout.addWidget(logo)
 
-        message_text = self.config.get("header_message_text", "")
-        self.message_label = QLabel(message_text)
-        self.message_label.setFont(QFont(font_family, font_size))
-        self.message_label.setStyleSheet(f"background-color: {bg_color}; color: {text_color};")
-        self.message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.message_label, stretch=1)
+        message = QLabel(self.config.get("header_message_text", ""))
+        message.setStyleSheet(f"color: {self.config.get('header_text_color', '#fff')};")
+        message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        message.setFont(QFont(self.config.get("header_font", "Arial"), self.config.get("header_font_size", 14)))
+        layout.addWidget(message, stretch=1)
 
-        self.time_label = QLabel()
-        self.time_label.setFont(QFont("Consolas", font_size))
-        self.time_label.setStyleSheet(f"background-color: {bg_color}; color: {text_color};")
-        layout.addWidget(self.time_label)
-
-        self.setLayout(layout)
-        self._update_time()
-
-    def _init_timer(self):
-        self.timer = QTimer(self)
-        self.timer.setInterval(60000)
-        self.timer.timeout.connect(self._update_time)
-        self.timer.start()
-
-    def _update_time(self):
-        now = datetime.now().strftime("%Y-%m-%d %H:%M")
-        self.time_label.setText(now)
+        self.fullscreen_button = QPushButton("🔳")
+        self.fullscreen_button.setFixedSize(30, 30)
+        layout.addWidget(self.fullscreen_button)

@@ -1,22 +1,27 @@
 # ---------------------------------------
 # Module: constants.py
 # 위치: PPS_Player/core/
-# 목적: 공통 경로 및 DB 역할별 경로 정의
+# 목적: 공통 경로 및 상수 정의
 # ---------------------------------------
 # Version History
-# v0.2.0 - 2025.05.26 - 다중 DB 구조 반영 (store / status 분리)
-# v0.1.0 - 2025.05.25 - 기본 경로 구성
+# v0.1.0 - 2025.05.22 - 최초 구성
+# v0.2.0 - 2025.05.25 - 로그/DB 경로 통합
+# v0.3.0 - 2025.06.01 - CONFIG_PATH 추가 및 ROOT_DIR 기반 경로 통일
 # ---------------------------------------
 
-import os
-import sys
+from pathlib import Path
 
-if getattr(sys, 'frozen', False):
-    BASE_DIR = os.path.dirname(sys.executable)
-else:
-    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 루트 디렉토리 설정
+ROOT_DIR = Path(__file__).resolve().parent.parent
 
-DATA_DIR = os.path.join(BASE_DIR, "data")
+# 설정 파일 경로
+CONFIG_PATH = ROOT_DIR / "data" / "config.json"
 
-INFO_DB_PATH = os.path.join(DATA_DIR, "sql.lite")         # store_info 전용
-STATUS_DB_PATH = os.path.join(DATA_DIR, "store_data.db")  # table_status 전용
+# DB 경로
+INFO_DB_PATH = ROOT_DIR / "data" / "store_info.db"
+STATUS_DB_PATH = ROOT_DIR / "data" / "store_data.db"
+
+# 로그 경로
+LOG_BASE_DIR = ROOT_DIR / "logs"
+LOG_PLAYER_DIR = LOG_BASE_DIR / "player"
+LOG_SCRAPER_DIR = LOG_BASE_DIR / "scraper"

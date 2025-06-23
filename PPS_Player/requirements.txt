@@ -1,4 +1,8 @@
-PyQt5>=5.15.11
-PyQtWebEngine>=5.15.11
+# requirements.txt (PyQt6 기준)
+
+PyQt6==6.6.1
+PyQt6-WebEngine==6.6.0
 PyInstaller>=5.13.0
-pyttsx3>=2.90
+pyttsx3==2.90
+requests==2.31.0
+beautifulsoup4==4.12.2

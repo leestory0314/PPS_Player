@@ -1,46 +1,49 @@
 # ---------------------------------------
 # Module: config_manager.py
 # 위치: PPS_Player/config/
-# 목적: config.json 설정 읽기/수정/저장 기능 제공
+# 목적: config.json 수정 및 유효성 검증
 # ---------------------------------------
 # Version History
-# v0.2.0 - 2025.05.26 - settings 기반 config 접근 통일
-# v0.1.0 - 2025.05.24 - 설정 객체 기반 구조 구현
+# v1.4.0 - 2025.06.02 - CONFIG_PATH 상수화 및 타입 명확화
+# v1.3.0 - 2025.05.29 - 절대경로, fallback 처리, 수정 시 백업
+# v1.2.0 - 2025.05.26 - validate_config 추가 및 키 검사
+# v1.1.0 - 2025.05.24 - 수정 및 저장 메서드 분리
+# v1.0.0 - 2025.05.20 - 최초 작성
 # ---------------------------------------
 
 import json
-from PPS_Player.config.settings import CONFIG_PATH, load_settings
-from PPS_Player.common.logger import setup_logger
-
-logger = setup_logger("config")
+import shutil
+from typing import Dict
+from PPS_Player.core.constants import CONFIG_PATH
+from PPS_Player.config.settings import load_settings
 
 
 class ConfigManager:
-    """
-    config.json을 불러오고, key 수정 및 저장을 수행하는 설정 관리자
-    """
-
     def __init__(self):
-        self.path = CONFIG_PATH
         self.config = load_settings()
 
     def get(self, key: str, default=None):
-        """
-        설정 값 조회
-        """
         return self.config.get(key, default)
 
-    def set(self, key: str, value):
-        """
-        설정 값 수정
-        """
-        self.config[key] = value
-        logger.debug(f"🔧 설정 변경: {key} = {value}")
+    def all(self) -> Dict:
+        return self.config
 
-    def save(self):
-        """
-        config.json 파일로 저장
-        """
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump(self.config, f, indent=2, ensure_ascii=False)
-        logger.info("✅ config.json 저장 완료")
+    def validate_config(self, config_data: Dict) -> bool:
+        required = ["store_id", "store_pw", "store_idx", "store_z_idx"]
+        return all(config_data.get(k) for k in required)
+
+    def save_config(self, new_config: Dict):
+        if not self.validate_config(new_config):
+            raise ValueError("⚠️ 설정 유효성 검사 실패: 필수 항목 누락")
+
+        # 백업 후 저장
+        backup_path = CONFIG_PATH.with_suffix(".bak")
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+        if CONFIG_PATH.exists():
+            shutil.copy(CONFIG_PATH, backup_path)
+
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(new_config, f, ensure_ascii=False, indent=4)
+
+        self.config = new_config

@@ -4,7 +4,7 @@ from pathlib import Path
 # 프로젝트 루트의 부모 경로 추가
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from core.database import get_connection
+from PPS_Player.core.database import get_connection
 
 def inspect_table():
     with get_connection() as conn:

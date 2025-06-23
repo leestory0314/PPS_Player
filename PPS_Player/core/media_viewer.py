@@ -1,91 +1,57 @@
-# ---------------------------------------
-# Module: media_viewer.py
-# 위치: PPS_Player/core/
-# 목적: 이미지 / GIF / 동영상 하단 재생 위젯
-# ---------------------------------------
-# Version History
-# v0.3.4 - 2025.05.22 - GIF 초기 사이즈 문제 해결 (지연 실행)
-# ---------------------------------------
+# 📜 Version History
+# v1.0.0 | 2025-06-11 | Initial creation of MediaViewer module
 
 from PyQt6.QtWidgets import QWidget, QLabel, QVBoxLayout
-from PyQt6.QtCore import Qt, QTimer, QUrl, QSize
-from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PyQt6.QtMultimediaWidgets import QVideoWidget
-from PyQt6.QtGui import QMovie, QPixmap
+from PyQt6.QtGui import QPixmap
+from PyQt6.QtCore import Qt, QTimer
 import os
+import logging
 
+logger = logging.getLogger(__name__)
 
 class MediaViewer(QWidget):
-    def __init__(self, media_paths, rolling=False, debug=False, parent=None):
-        super().__init__(parent)
-        self.media_paths = media_paths
-        self.rolling = rolling
-        self.debug = debug
-        self.current_index = 0
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.media_paths = config.get("media_paths", [])
+        self.media_rolling = config.get("media_rolling", False)
+        self.bottom_height = config.get("bottom_height", 320)
 
+        self.setFixedHeight(self.bottom_height)
         self.layout = QVBoxLayout()
-        self.layout.setContentsMargins(0, 0, 0, 0)
         self.setLayout(self.layout)
 
         self.label = QLabel()
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.layout.addWidget(self.label)
 
-        self.video_widget = QVideoWidget()
-        self.layout.addWidget(self.video_widget)
-        self.video_widget.hide()
+        self.current_index = 0
+        self.update_media()
 
-        self.player = QMediaPlayer()
-        self.audio_output = QAudioOutput()
-        self.player.setAudioOutput(self.audio_output)
-        self.player.setVideoOutput(self.video_widget)
+        if self.media_rolling and len(self.media_paths) > 1:
+            self.timer = QTimer()
+            self.timer.timeout.connect(self.next_media)
+            self.timer.start(5000)  # 5 seconds interval
 
-        self.timer = QTimer()
-        self.timer.timeout.connect(self.next_media)
-
-        if self.debug:
-            self.setStyleSheet("border: 1px solid #ff4444;")
-
-        self.start()
-
-    def start(self):
+    def update_media(self):
         if not self.media_paths:
+            logger.warning("MediaViewer: No media paths found.")
+            self.label.setText("No Media")
             return
-        self.show_media(self.media_paths[0])
-        if self.rolling:
-            self.timer.start(10000)
+
+        media_path = self.media_paths[self.current_index]
+        full_path = os.path.join(os.getcwd(), media_path)
+        if os.path.exists(full_path):
+            pixmap = QPixmap(full_path)
+            if pixmap.isNull():
+                logger.warning(f"MediaViewer: Failed to load image from {full_path}")
+                self.label.setText("Invalid Media")
+            else:
+                self.label.setPixmap(pixmap.scaledToHeight(self.bottom_height, Qt.TransformationMode.SmoothTransformation))
+        else:
+            logger.error(f"MediaViewer: Media file not found: {full_path}")
+            self.label.setText("Media Not Found")
 
     def next_media(self):
         self.current_index = (self.current_index + 1) % len(self.media_paths)
-        self.show_media(self.media_paths[self.current_index])
-
-    def show_media(self, path):
-        ext = os.path.splitext(path)[-1].lower()
-        if ext == ".gif":
-            self.video_widget.hide()
-            self.label.show()
-            movie = QMovie(path)
-            self.label.setMovie(movie)
-
-            def delayed_start():
-                movie.setScaledSize(self.size())
-                movie.start()
-
-            QTimer.singleShot(200, delayed_start)
-        elif ext == ".mp4":
-            self.label.hide()
-            self.video_widget.show()
-            self.player.setSource(QUrl.fromLocalFile(path))
-            self.player.play()
-        else:
-            self.video_widget.hide()
-            self.label.show()
-            self.label.setPixmap(QPixmap(path).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.label.movie():
-            self.label.movie().setScaledSize(self.size())
-
-    def set_fullscreen(self, enabled: bool):
-        pass
+        self.update_media()

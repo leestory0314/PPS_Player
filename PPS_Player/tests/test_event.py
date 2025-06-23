@@ -6,7 +6,7 @@ from pathlib import Path
 # 상위 프로젝트 경로 추가
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from core.event_detector import run_event_detector
+from PPS_Player.core.event_detector import run_event_detector
 
 if __name__ == "__main__":
     state = run_event_detector()

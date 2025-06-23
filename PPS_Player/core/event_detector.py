@@ -2,8 +2,8 @@
 # Version History
 # v0.2.8 - 테이블 상태 변화 감지 + TTS 발음 최적화 통합
 
-from core.database import get_connection
-from core.tts_manager import speak
+from PPS_Player.core.database import get_connection
+from PPS_Player.core.tts_manager import speak
 from datetime import datetime
 
 

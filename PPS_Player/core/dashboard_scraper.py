@@ -4,6 +4,12 @@
 # 목적: Ajax JSON 대시보드 파싱 → 상태 수집 및 DB 저장
 # ---------------------------------------
 # Version History
+# v1.1.0 - 2025.06.11 - status_url 복원 적용 (proc/ajax_use_state_audio.php)
+# v1.0.0 - 2025.06.11 - login() URL 복원 / payload 정상화 적용 (proc_store_login.php)
+# v0.9.0 - 2025.06.10 - parse_table_status() selector 개선 → div 기반 구조 대응 적용
+# v0.8.0 - 2025.06.08 - login 구조 개선
+# v0.7.0 - 2025.06.07 - get_latest_table_status 연동 정상화
+# v0.6.0 - 2025.06.05 - parse_table_status 개선 / 진행중 기준 대응
 # v0.5.0 - 2025.05.26 - 마킹 기반 이동감지 및 상태 필터링 추가
 # v0.4.0 - 2025.05.25 - JSON 기반 Ajax 응답 파싱 전환
 # v0.3.0 - 2025.05.24 - HTML 파싱 로직 개선 및 유효성 검사 추가
@@ -14,101 +20,119 @@
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta
-from PPS_Player.config.settings import load_settings
-from PPS_Player.common.logger import scraper_logger as logger
-from PPS_Player.core.database import (
-    insert_status,
-    get_marking_by_user,
-    insert_marking,
-    create_multi_user_marking_table
-)
+
+from PPS_Player.config.settings import CONFIG
+from PPS_Player.common.logger import setup_logger
+from PPS_Player.core.database import insert_status, delete_old_status
+
+logger = setup_logger("scraper", CONFIG["log_dirs"]["scraper"])
 
 
 class DashboardScraper:
     def __init__(self):
-        self.config = load_settings()
+        self.config = CONFIG
         self.session = requests.Session()
         self.store_id = self.config.get("store_id")
         self.store_pw = self.config.get("store_pw")
-        self.login_url = self.config.get("url") + "login"
-        self.status_url = self.config.get("url") + "status/ajax"
-        create_multi_user_marking_table()
+
+        # ✅ 로그인 URL 복원
+        self.login_url = self.config.get("url").rstrip("/") + "/proc/proc_store_login.php"
+
+        # ✅ status_url 복원 적용
+        self.status_url = self.config.get("url").rstrip("/") + "/proc/ajax_use_state_audio.php"
 
     def login(self):
-        resp = self.session.post(self.login_url, data={
-            "store_id": self.store_id,
-            "store_pw": self.store_pw
-        })
-        return resp.status_code == 200
+        try:
+            payload = {
+                "store_id": self.store_id,
+                "store_pw": self.store_pw,
+                "store_z_idx": self.config.get("store_z_idx"),
+                "store_idx": self.config.get("store_idx"),
+                "store_id_chk": "1"
+            }
+
+            resp = self.session.post(self.login_url, data=payload)
+
+            if resp.status_code == 200:
+                logger.info("✅ 로그인 성공")
+                return True
+            else:
+                logger.warning(f"❌ 로그인 실패: {resp.status_code}")
+                return False
+
+        except Exception as e:
+            logger.exception(f"❌ 로그인 요청 오류: {e}")
+            return False
 
     def fetch_ajax_data(self):
         try:
-            resp = self.session.get(self.status_url)
+            resp = self.session.post(self.status_url, data={
+                "store_idx": self.config.get("store_idx"),
+                "store_z_idx": self.config.get("store_z_idx")
+            })
+
             json_data = resp.json()
             html = json_data.get("return_html", "")
             logger.info("📥 상태 HTML 수신됨 (JSON 내부 return_html)")
             return html
+
         except Exception as e:
             logger.error(f"❌ Ajax 응답 파싱 실패: {e}")
             return ""
 
     def parse_table_status(self, html):
         soup = BeautifulSoup(html, "html.parser")
-        rows = soup.select("tbody tr")
+
+        rows = soup.select("div.tr-fx-nw.tr-fxstr.tr-fx-c")
+
         parsed = []
 
-        for row in rows:
-            cols = row.find_all("td")
-            if len(cols) < 6:
-                logger.warning("⚠️ 필수 요소 누락: 파싱 스킵")
-                continue
-
-            table_name = cols[0].get_text(strip=True)
-            user_name = cols[1].get_text(strip=True)
-            start_time = cols[2].get_text(strip=True)
-            end_time = cols[3].get_text(strip=True)
-            remaining_str = cols[4].get_text(strip=True).replace("분", "")
-            status = cols[5].get_text(strip=True)
-
+        for box in rows:
             try:
-                remaining_time = int(remaining_str)
-            except:
-                logger.warning(f"⚠️ 잔여 시간 변환 실패: {remaining_str}")
-                continue
+                table_name_tag = box.select_one("div.f-40.bold")
+                user_info_spans = box.select("div.bw-lg-6 span")
 
-            parsed.append({
-                "table_name": table_name,
-                "user_name": user_name,
-                "start_time": start_time,
-                "end_time": end_time,
-                "remaining_time": remaining_time,
-                "status": status
-            })
+                remain_time_tag = None
+                time_blocks = box.select("div.bw-lg-3.tr-fxc.bw-aln-c div")
+                for div in time_blocks:
+                    text = div.get_text(strip=True)
+                    if "분" in text:
+                        remain_time_tag = div
+                        break
+
+                if not (table_name_tag and remain_time_tag and len(user_info_spans) >= 6):
+                    continue
+
+                table_name = table_name_tag.text.strip()
+                user_name = user_info_spans[1].text.strip()
+                start_raw = user_info_spans[3].text.strip()
+                end_raw = user_info_spans[5].text.strip()
+                remain_text = remain_time_tag.text.strip()
+
+                now_year = datetime.now().year
+                start_time = datetime.strptime(f"{now_year}.{start_raw}", "%Y.%m.%d %H:%M").strftime("%Y-%m-%d %H:%M:%S")
+                end_time = datetime.strptime(f"{now_year}.{end_raw}", "%Y.%m.%d %H:%M").strftime("%Y-%m-%d %H:%M:%S")
+
+                remaining_min = int(''.join(filter(str.isdigit, remain_text)))
+
+                parsed.append({
+                    "table_name": table_name,
+                    "user_name": user_name,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "remaining_time": remaining_min,
+                    "status": "playing"
+                })
+
+            except Exception as e:
+                logger.warning(f"⚠️ 상태 파싱 실패: {e}")
 
         return parsed
 
-    def detect_and_mark_duplicates(self, table_data):
-        """
-        최초 수집 시 동일 사용자 다중 테이블 감지 → 마킹 저장
-        """
-        user_map = {}
-        for data in table_data:
-            uname = data["user_name"]
-            user_map.setdefault(uname, []).append(data["table_name"])
-
-        for uname, tables in user_map.items():
-            if len(tables) > 1:
-                existing = get_marking_by_user(uname)
-                if not existing:
-                    insert_marking(uname, tables)
-                    logger.info(f"⚠️ 중복 마킹: {uname}, 테이블: {tables}")
-
     def fetch_and_store_status(self):
         if not self.login():
-            logger.error("❌ 로그인 실패")
             return
 
-        logger.info("✅ 로그인 성공")
         html = self.fetch_ajax_data()
         parsed_data = self.parse_table_status(html)
 
@@ -116,31 +140,19 @@ class DashboardScraper:
             logger.warning("📭 수신된 테이블 데이터 없음")
             return
 
-        self.detect_and_mark_duplicates(parsed_data)
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        now = datetime.now()
-        saved_count = 0
         for row in parsed_data:
-            # end_time + grace 2분까지 허용
-            try:
-                etime = datetime.strptime(row["end_time"], "%H:%M")
-                etime = etime.replace(year=now.year, month=now.month, day=now.day)
-            except:
-                continue
-
-            grace_time = etime + timedelta(minutes=2)
-            if now > grace_time:
-                continue
-
             insert_status(
-                store_id=self.config.get("store_id"),
                 table_name=row["table_name"],
                 user_name=row["user_name"],
                 start_time=row["start_time"],
                 end_time=row["end_time"],
                 remaining_time=row["remaining_time"],
-                status=row["status"]
+                status=row["status"],
+                scraped_at=now
             )
-            saved_count += 1
 
-        logger.info(f"✅ {saved_count}개의 상태 데이터 저장됨")
+        delete_old_status()
+
+        logger.info(f"✅ {len(parsed_data)}개의 상태 데이터 저장됨")
